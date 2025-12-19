@@ -1,10 +1,40 @@
 import PropTypes from 'prop-types';
 import React from 'react';
-import ReactDOM from 'react-dom';
 
-const monitoredEventNames = ['resize', 'scroll', 'touchstart', 'touchmove', 'touchend', 'pageshow', 'load'];
+import Channel, { ChannelData } from './channel';
 
-export default class Sticky extends React.Component {
+const monitoredEventNames = [
+  'resize',
+  'scroll',
+  'touchstart',
+  'touchmove',
+  'touchend',
+  'pageshow',
+  'load',
+] as const;
+
+interface StickyProps {
+  bottomOffset?: number;
+  className?: string;
+  isActive?: boolean;
+  onStickyStateChange?: (isSticky: boolean) => void;
+  stickyClassName?: string;
+  stickyStyle?: React.CSSProperties;
+  style?: React.CSSProperties;
+  topOffset?: number;
+  children?: React.ReactNode;
+}
+
+interface StickyState {
+  isSticky?: boolean;
+  height?: number;
+  width?: number;
+  xOffset?: number;
+  containerOffset?: number;
+  distanceFromBottom?: number;
+}
+
+export default class Sticky extends React.Component<StickyProps, StickyState> {
   static propTypes = {
     bottomOffset: PropTypes.number,
     className: PropTypes.string,
@@ -16,7 +46,7 @@ export default class Sticky extends React.Component {
     topOffset: PropTypes.number,
   };
 
-  static defaultProps = {
+  static defaultProps: StickyProps = {
     bottomOffset: 0,
     className: '',
     isActive: true,
@@ -28,14 +58,19 @@ export default class Sticky extends React.Component {
   };
 
   static contextTypes = {
-    'sticky-channel': PropTypes.any
+    'sticky-channel': PropTypes.any,
   };
 
-  propKeys = null;
-  state = {};
+  private propKeys: string[] = [];
+  private channel?: Channel;
+  private containerNode: HTMLElement | null = null;
+  private placeholderRef = React.createRef<HTMLDivElement>();
+  private childrenRef = React.createRef<HTMLDivElement>();
+
+  state: StickyState = {};
 
   componentDidMount() {
-    this.channel = this.context['sticky-channel'];
+    this.channel = (this.context as any)['sticky-channel'] as Channel;
     this.channel.subscribe(this.updateContext);
 
     this.on(monitoredEventNames, this.recomputeState);
@@ -48,12 +83,16 @@ export default class Sticky extends React.Component {
     this.recomputeState();
   }
 
-  shouldComponentUpdate(newProps, newState) {
+  shouldComponentUpdate(newProps: StickyProps, newState: StickyState): boolean {
     // Have we changed the number of props?
-    if (Object.keys(newProps).length != this.propKeys.length) return true;
+    if (Object.keys(newProps).length !== this.propKeys.length) return true;
 
     // Have we changed any prop values?
-    const valuesChanged = this.propKeys.some((key) => newProps.hasOwnProperty(key) && newProps[key] !== this.props[key]);
+    const valuesChanged = this.propKeys.some(
+      (key) =>
+        newProps.hasOwnProperty(key) &&
+        (newProps as any)[key] !== (this.props as any)[key]
+    );
     if (valuesChanged) return true;
 
     // Have we changed any state that will always impact rendering?
@@ -78,39 +117,44 @@ export default class Sticky extends React.Component {
 
   componentWillUnmount() {
     this.off(monitoredEventNames, this.recomputeState);
-    this.channel.unsubscribe(this.updateContext);
+    if (this.channel) {
+      this.channel.unsubscribe(this.updateContext);
+    }
   }
 
-  /*
-   * The special sauce.
-   */
   render() {
-    const placeholderStyle = { paddingBottom: 0 };
-    let className = this.props.className;
+    const placeholderStyle: React.CSSProperties = { paddingBottom: 0 };
+    let className = this.props.className || '';
 
     // To ensure that this component becomes sticky immediately on mobile devices instead
     // of disappearing until the scroll event completes, we add `transform: translateZ(0)`
     // to 'kick' rendering of this element to the GPU
     // @see http://stackoverflow.com/questions/32875046
-    let style = { transform: 'translateZ(0)', ...this.props.style };
+    let style: React.CSSProperties = {
+      transform: 'translateZ(0)',
+      ...this.props.style,
+    };
 
     if (this.state.isSticky) {
-      const stickyStyle = {
+      const stickyStyle: React.CSSProperties = {
         position: 'fixed',
         top: this.state.containerOffset,
         left: this.state.xOffset,
-        width: this.state.width
+        width: this.state.width,
       };
 
-      const bottomLimit = this.state.distanceFromBottom - this.state.height - this.props.bottomOffset;
-      if (this.state.containerOffset > bottomLimit) {
+      const bottomLimit =
+        (this.state.distanceFromBottom || 0) -
+        (this.state.height || 0) -
+        (this.props.bottomOffset || 0);
+      if ((this.state.containerOffset || 0) > bottomLimit) {
         stickyStyle.top = bottomLimit;
       }
 
       placeholderStyle.paddingBottom = this.state.height;
 
       className += ` ${this.props.stickyClassName}`;
-      style = {...style, ...stickyStyle, ...this.props.stickyStyle};
+      style = { ...style, ...stickyStyle, ...this.props.stickyStyle };
     }
 
     const {
@@ -125,56 +169,58 @@ export default class Sticky extends React.Component {
 
     return (
       <div>
-        <div ref="placeholder" style={placeholderStyle}></div>
-        <div {...props} ref="children" className={className} style={style}>
+        <div ref={this.placeholderRef} style={placeholderStyle}></div>
+        <div {...props} ref={this.childrenRef} className={className} style={style}>
           {this.props.children}
         </div>
       </div>
     );
   }
 
-  getXOffset() {
-    return this.refs.placeholder.getBoundingClientRect().left;
+  getXOffset(): number {
+    return this.placeholderRef.current?.getBoundingClientRect().left || 0;
   }
 
-  getWidth() {
-    return this.refs.placeholder.getBoundingClientRect().width;
+  getWidth(): number {
+    return this.placeholderRef.current?.getBoundingClientRect().width || 0;
   }
 
-  getHeight() {
-    return ReactDOM.findDOMNode(this.refs.children).getBoundingClientRect().height;
+  getHeight(): number {
+    return this.childrenRef.current?.getBoundingClientRect().height || 0;
   }
 
-  getDistanceFromTop() {
-    return this.refs.placeholder.getBoundingClientRect().top;
+  getDistanceFromTop(): number {
+    return this.placeholderRef.current?.getBoundingClientRect().top || 0;
   }
 
-  getDistanceFromBottom() {
+  getDistanceFromBottom(): number {
     if (!this.containerNode) return 0;
     return this.containerNode.getBoundingClientRect().bottom;
   }
 
-  isSticky() {
+  isSticky(): boolean {
     if (!this.props.isActive) return false;
 
     const fromTop = this.getDistanceFromTop();
     const fromBottom = this.getDistanceFromBottom();
 
-    const topBreakpoint = this.state.containerOffset - this.props.topOffset;
-    const bottomBreakpoint = this.state.containerOffset + this.props.bottomOffset;
+    const topBreakpoint =
+      (this.state.containerOffset || 0) - (this.props.topOffset || 0);
+    const bottomBreakpoint =
+      (this.state.containerOffset || 0) + (this.props.bottomOffset || 0);
 
     return fromTop <= topBreakpoint && fromBottom >= bottomBreakpoint;
   }
 
-  updateContext = ({ inherited, node }) => {
+  updateContext = ({ inherited, node }: ChannelData): void => {
     this.containerNode = node;
     this.setState({
       containerOffset: inherited,
-      distanceFromBottom: this.getDistanceFromBottom()
+      distanceFromBottom: this.getDistanceFromBottom(),
     });
   };
 
-  recomputeState = () => {
+  recomputeState = (): void => {
     const isSticky = this.isSticky();
     const height = this.getHeight();
     const width = this.getWidth();
@@ -186,22 +232,24 @@ export default class Sticky extends React.Component {
 
     if (hasChanged) {
       if (this.channel) {
-        this.channel.update((data) => {
-          data.offset = (isSticky ? height : 0);
+        this.channel.update((data: ChannelData) => {
+          data.offset = isSticky ? height : 0;
         });
       }
 
-      this.props.onStickyStateChange(isSticky);
+      if (this.props.onStickyStateChange) {
+        this.props.onStickyStateChange(isSticky);
+      }
     }
   };
 
-  on(events, callback) {
+  on(events: readonly string[], callback: EventListener): void {
     events.forEach((evt) => {
       window.addEventListener(evt, callback, true);
     });
   }
 
-  off(events, callback) {
+  off(events: readonly string[], callback: EventListener): void {
     events.forEach((evt) => {
       window.removeEventListener(evt, callback, true);
     });
